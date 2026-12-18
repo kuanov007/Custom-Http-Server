@@ -10,10 +10,14 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class Main {
 
     private static final int PORT = 8080;
+
+    private static final ExecutorService workerPool = Executors.newVirtualThreadPerTaskExecutor();
 
     public static void main(String[] args)  {
         try {
@@ -38,11 +42,13 @@ public class Main {
                     SelectionKey key = iterator.next();
                     iterator.remove();
 
+                    if(!key.isValid()) continue;
+
                     try {
                         if (key.isAcceptable()) {
                             handleAccept(key, selector);
                         } else if (key.isReadable()) {
-                            handleRead(key);
+                            handleRead(key, selector);
                         } else if (key.isWritable()) {
                             handleWrite(key);
                         }
@@ -67,7 +73,7 @@ public class Main {
         System.out.println("Yangi ulanish qabul qilindi: " + clientChannel.getRemoteAddress());
     }
 
-    private static void handleRead(SelectionKey key) throws IOException {
+    private static void handleRead(SelectionKey key, Selector selector) throws IOException {
         SocketChannel clientChannel = (SocketChannel) key.channel();
         ByteBuffer buffer = ByteBuffer.allocate(4096);
 
@@ -81,15 +87,9 @@ public class Main {
             buffer.flip();
             String rawRequest = StandardCharsets.UTF_8.decode(buffer).toString();
 
-            HttpRequest request = HttpRequest.parse(rawRequest);
-            if (!"/favicon.ico".equals(request.path())) {
-                System.out.println("Request: " + request.method() + " " + request.path());
-            }
+            key.interestOps(0);
 
-            ByteBuffer responseBuffer = route(request);
-
-            key.attach(responseBuffer);
-            key.interestOps(SelectionKey.OP_WRITE);
+            workerPool.submit(() -> processRequestInWorker(key, selector, rawRequest));
         }
     }
 
@@ -141,5 +141,28 @@ public class Main {
                 "\r\n" +
                 body;
         return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void processRequestInWorker(SelectionKey key, Selector selector, String rawRequest) {
+        try {
+            HttpRequest request = HttpRequest.parse(rawRequest);
+
+            if (!"/favicon.ico".equals(request.path())) {
+                System.out.println("[" + Thread.currentThread().getName() + "] Request: "
+                        + request.method() + " " + request.path());
+            }
+
+            ByteBuffer responseBuffer = route(request);
+
+            key.attach(responseBuffer);
+
+            if (key.isValid()) {
+                key.interestOps(SelectionKey.OP_WRITE);
+                selector.wakeup();
+            }
+        } catch (Exception e) {
+            System.err.println("Worker xatosi: " + e.getMessage());
+            closeChannel(key);
+        }
     }
 }
