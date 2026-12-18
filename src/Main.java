@@ -1,3 +1,5 @@
+import dto.HttpRequest;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -77,20 +79,14 @@ public class Main {
 
         if (bytesRead > 0) {
             buffer.flip();
-            String request = StandardCharsets.UTF_8.decode(buffer).toString();
-            System.out.println(" =====Request===== \n" + request.split("\r\n\r\n")[0]);
+            String rawRequest = StandardCharsets.UTF_8.decode(buffer).toString();
 
-            String body = "Salom! Bu mening Java NIO HTTP serverim!";
-            byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+            HttpRequest request = HttpRequest.parse(rawRequest);
+            if (!"/favicon.ico".equals(request.path())) {
+                System.out.println("Request: " + request.method() + " " + request.path());
+            }
 
-            String response = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: text/plain; charset=UTF-8\r\n" +
-                    "Content-Length: " + bodyBytes.length + "\r\n" +
-                    "Connection: close\r\n" +
-                    "\r\n" +
-                    body;
-
-            ByteBuffer responseBuffer = ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
+            ByteBuffer responseBuffer = route(request);
 
             key.attach(responseBuffer);
             key.interestOps(SelectionKey.OP_WRITE);
@@ -114,5 +110,36 @@ public class Main {
             key.channel().close();
         } catch (IOException ignored) {
         }
+    }
+    private static ByteBuffer route(HttpRequest request) {
+        String method = request.method();
+        String path = request.path();
+
+       if ("/favicon.ico".equals(path)) {
+            return buildResponse(204, "No Content", "text/plain", "");
+        }
+
+        if ("HEAD".equals(method)) {
+            String response = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/plain; charset=UTF-8\r\n" +
+                    "Content-Length: 0\r\n" +
+                    "Connection: close\r\n" +
+                    "\r\n";
+            return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
+        }
+
+        String body = method + " " + path + " ishlayapti!";
+        return buildResponse(200, "OK", "text/plain; charset=UTF-8", body);
+    }
+
+    private static ByteBuffer buildResponse(int statusCode, String statusText, String contentType, String body) {
+        byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+        String response = "HTTP/1.1 " + statusCode + " " + statusText + "\r\n" +
+                "Content-Type: " + contentType + "\r\n" +
+                "Content-Length: " + bodyBytes.length + "\r\n" +
+                "Connection: close\r\n" +
+                "\r\n" +
+                body;
+        return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
     }
 }
