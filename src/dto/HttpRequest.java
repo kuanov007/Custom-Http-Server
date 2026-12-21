@@ -31,7 +31,7 @@ public record HttpRequest(
             String line = lines[i];
             int colonIndex = line.indexOf(':');
             if (colonIndex > 0) {
-                String key = line.substring(0, colonIndex).trim();
+                String key = line.substring(0, colonIndex).trim().toLowerCase();
                 String value = line.substring(colonIndex + 1).trim();
                 headers.put(key, value);
             }

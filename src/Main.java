@@ -19,7 +19,10 @@ public class Main {
 
     private static final ExecutorService workerPool = Executors.newVirtualThreadPerTaskExecutor();
 
-    public static void main(String[] args)  {
+    private record PendingResponse(ByteBuffer buffer, boolean keepAlive) {
+    }
+
+    public static void main(String[] args) {
         try {
             Selector selector = Selector.open();
 
@@ -42,7 +45,7 @@ public class Main {
                     SelectionKey key = iterator.next();
                     iterator.remove();
 
-                    if(!key.isValid()) continue;
+                    if (!key.isValid()) continue;
 
                     try {
                         if (key.isAcceptable()) {
@@ -58,7 +61,7 @@ public class Main {
                     }
                 }
             }
-        }catch (IOException e){
+        } catch (IOException e) {
             System.err.println("Could not bind to port: " + PORT);
         }
     }
@@ -95,12 +98,18 @@ public class Main {
 
     private static void handleWrite(SelectionKey key) throws IOException {
         SocketChannel clientChannel = (SocketChannel) key.channel();
-        ByteBuffer responseBuffer = (ByteBuffer) key.attachment();
+        PendingResponse pending = (PendingResponse) key.attachment();
+        ByteBuffer responseBuffer = pending.buffer();
 
         clientChannel.write(responseBuffer);
 
         if (!responseBuffer.hasRemaining()) {
-            closeChannel(key);
+            if (pending.keepAlive()) {
+                key.attach(null);
+                key.interestOps(SelectionKey.OP_READ);
+            } else {
+                closeChannel(key);
+            }
         }
     }
 
@@ -111,15 +120,17 @@ public class Main {
         } catch (IOException ignored) {
         }
     }
-    private static ByteBuffer route(HttpRequest request) {
+
+    private static ByteBuffer route(HttpRequest request, boolean keepAlive) {
         String method = request.method();
         String path = request.path();
 
-       if ("/favicon.ico".equals(path)) {
-            return buildResponse(204, "No Content", "text/plain", "");
+        if ("/favicon.ico".equals(path)) {
+            return buildResponse(204, "No Content", "text/plain", "", keepAlive);
         }
 
         if ("HEAD".equals(method)) {
+            String connectionValue = keepAlive ? "keep-alive" : "close";
             String response = "HTTP/1.1 200 OK\r\n" +
                     "Content-Type: text/plain; charset=UTF-8\r\n" +
                     "Content-Length: 0\r\n" +
@@ -128,16 +139,17 @@ public class Main {
             return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
         }
 
-        String body = method + " " + path + " ishlayapti!";
-        return buildResponse(200, "OK", "text/plain; charset=UTF-8", body);
+        String body = method + " " + path + " ishlayapti! (Keep-Alive: " +  keepAlive + ")";
+        return buildResponse(200, "OK", "text/plain; charset=UTF-8", body, keepAlive);
     }
 
-    private static ByteBuffer buildResponse(int statusCode, String statusText, String contentType, String body) {
+    private static ByteBuffer buildResponse(int statusCode, String statusText, String contentType, String body,  boolean keepAlive) {
         byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+        String connectionValue = keepAlive ? "keep-alive" : "close";
         String response = "HTTP/1.1 " + statusCode + " " + statusText + "\r\n" +
                 "Content-Type: " + contentType + "\r\n" +
                 "Content-Length: " + bodyBytes.length + "\r\n" +
-                "Connection: close\r\n" +
+                "Connection: " +  connectionValue + "\r\n" +
                 "\r\n" +
                 body;
         return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
@@ -147,14 +159,18 @@ public class Main {
         try {
             HttpRequest request = HttpRequest.parse(rawRequest);
 
+            String connectionHeader = request.headers().getOrDefault("connection", "");
+            boolean keepAlive = !"close".equalsIgnoreCase(connectionHeader)
+                    && "HTTP/1.1".equalsIgnoreCase(request.version());
+
             if (!"/favicon.ico".equals(request.path())) {
-                System.out.println("[" + Thread.currentThread().getName() + "] Request: "
-                        + request.method() + " " + request.path());
+                System.out.println("[Thread-" + Thread.currentThread().threadId() +
+                         " | Keep-Alive: " + keepAlive + "] Request:  " + request.method() + " " + request.path());
             }
 
-            ByteBuffer responseBuffer = route(request);
+            ByteBuffer responseBuffer = route(request, keepAlive);
 
-            key.attach(responseBuffer);
+            key.attach(new PendingResponse(responseBuffer, keepAlive));
 
             if (key.isValid()) {
                 key.interestOps(SelectionKey.OP_WRITE);
