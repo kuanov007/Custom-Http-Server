@@ -1,4 +1,7 @@
-import dto.HttpRequest;
+package uz.azamatkuanov.httpserver.core;
+
+import uz.azamatkuanov.httpserver.http.HttpRequest;
+import uz.azamatkuanov.httpserver.routing.Router;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -13,27 +16,30 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class Main {
+public class HttpServer {
 
-    private static final int PORT = 8080;
+    private final int port;
+    private final ExecutorService workerPool;
+    private final BufferPool bufferPool;
+    private final Router router;
 
-    private static final ExecutorService workerPool = Executors.newVirtualThreadPerTaskExecutor();
-
-    private record PendingResponse(ByteBuffer buffer, boolean keepAlive) {
+    public HttpServer(int port) {
+        this.port = port;
+        this.workerPool = Executors.newVirtualThreadPerTaskExecutor();
+        this.bufferPool = new BufferPool(100, 4096);
+        this.router = new Router();
     }
 
-    public static void main(String[] args) {
+    public void start() {
         try {
             Selector selector = Selector.open();
 
             ServerSocketChannel serverChannel = ServerSocketChannel.open();
-            serverChannel.bind(new InetSocketAddress(PORT));
-
+            serverChannel.bind(new InetSocketAddress(port));
             serverChannel.configureBlocking(false);
-
             serverChannel.register(selector, SelectionKey.OP_ACCEPT);
 
-            System.out.println("HTTP Server ishga tushdi: http://localhost:" + PORT);
+            System.out.println("HTTP Server ishga tushdi: http://localhost:" + port);
 
             while (true) {
                 selector.select();
@@ -62,41 +68,44 @@ public class Main {
                 }
             }
         } catch (IOException e) {
-            System.err.println("Could not bind to port: " + PORT);
+            System.err.println("Could not bind to port: " + port);
         }
     }
 
-    private static void handleAccept(SelectionKey key, Selector selector) throws IOException {
+    private void handleAccept(SelectionKey key, Selector selector) throws IOException {
         ServerSocketChannel serverChannel = (ServerSocketChannel) key.channel();
         SocketChannel clientChannel = serverChannel.accept();
         clientChannel.configureBlocking(false);
-
 
         clientChannel.register(selector, SelectionKey.OP_READ);
         System.out.println("Yangi ulanish qabul qilindi: " + clientChannel.getRemoteAddress());
     }
 
-    private static void handleRead(SelectionKey key, Selector selector) throws IOException {
+    private void handleRead(SelectionKey key, Selector selector) throws IOException {
         SocketChannel clientChannel = (SocketChannel) key.channel();
-        ByteBuffer buffer = ByteBuffer.allocate(4096);
+        ByteBuffer buffer = bufferPool.acquire();
 
-        int bytesRead = clientChannel.read(buffer);
-        if (bytesRead == -1) {
-            closeChannel(key);
-            return;
-        }
+        try {
+            int bytesRead = clientChannel.read(buffer);
+            if (bytesRead == -1) {
+                closeChannel(key);
+                return;
+            }
 
-        if (bytesRead > 0) {
-            buffer.flip();
-            String rawRequest = StandardCharsets.UTF_8.decode(buffer).toString();
+            if (bytesRead > 0) {
+                buffer.flip();
+                String rawRequest = StandardCharsets.UTF_8.decode(buffer).toString();
 
-            key.interestOps(0);
+                key.interestOps(0);
 
-            workerPool.submit(() -> processRequestInWorker(key, selector, rawRequest));
+                workerPool.submit(() -> processRequestInWorker(key, selector, rawRequest));
+            }
+        } finally {
+            bufferPool.release(buffer);
         }
     }
 
-    private static void handleWrite(SelectionKey key) throws IOException {
+    private void handleWrite(SelectionKey key) throws IOException {
         SocketChannel clientChannel = (SocketChannel) key.channel();
         PendingResponse pending = (PendingResponse) key.attachment();
         ByteBuffer responseBuffer = pending.buffer();
@@ -113,49 +122,7 @@ public class Main {
         }
     }
 
-    private static void closeChannel(SelectionKey key) {
-        try {
-            key.cancel();
-            key.channel().close();
-        } catch (IOException ignored) {
-        }
-    }
-
-    private static ByteBuffer route(HttpRequest request, boolean keepAlive) {
-        String method = request.method();
-        String path = request.path();
-
-        if ("/favicon.ico".equals(path)) {
-            return buildResponse(204, "No Content", "text/plain", "", keepAlive);
-        }
-
-        if ("HEAD".equals(method)) {
-            String connectionValue = keepAlive ? "keep-alive" : "close";
-            String response = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: text/plain; charset=UTF-8\r\n" +
-                    "Content-Length: 0\r\n" +
-                    "Connection: close\r\n" +
-                    "\r\n";
-            return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
-        }
-
-        String body = method + " " + path + " ishlayapti! (Keep-Alive: " +  keepAlive + ")";
-        return buildResponse(200, "OK", "text/plain; charset=UTF-8", body, keepAlive);
-    }
-
-    private static ByteBuffer buildResponse(int statusCode, String statusText, String contentType, String body,  boolean keepAlive) {
-        byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
-        String connectionValue = keepAlive ? "keep-alive" : "close";
-        String response = "HTTP/1.1 " + statusCode + " " + statusText + "\r\n" +
-                "Content-Type: " + contentType + "\r\n" +
-                "Content-Length: " + bodyBytes.length + "\r\n" +
-                "Connection: " +  connectionValue + "\r\n" +
-                "\r\n" +
-                body;
-        return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static void processRequestInWorker(SelectionKey key, Selector selector, String rawRequest) {
+    private void processRequestInWorker(SelectionKey key, Selector selector, String rawRequest) {
         try {
             HttpRequest request = HttpRequest.parse(rawRequest);
 
@@ -165,10 +132,11 @@ public class Main {
 
             if (!"/favicon.ico".equals(request.path())) {
                 System.out.println("[Thread-" + Thread.currentThread().threadId() +
-                         " | Keep-Alive: " + keepAlive + "] Request:  " + request.method() + " " + request.path());
+                        " | Keep-Alive: " + keepAlive + " | Pool bo'sh buferlar: " + bufferPool.availableCount() +
+                        "] Request: " + request.method() + " " + request.path());
             }
 
-            ByteBuffer responseBuffer = route(request, keepAlive);
+            ByteBuffer responseBuffer = router.route(request, keepAlive);
 
             key.attach(new PendingResponse(responseBuffer, keepAlive));
 
@@ -179,6 +147,14 @@ public class Main {
         } catch (Exception e) {
             System.err.println("Worker xatosi: " + e.getMessage());
             closeChannel(key);
+        }
+    }
+
+    private void closeChannel(SelectionKey key) {
+        try {
+            key.cancel();
+            key.channel().close();
+        } catch (IOException ignored) {
         }
     }
 }

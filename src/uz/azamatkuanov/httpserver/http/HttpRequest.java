@@ -1,4 +1,4 @@
-package dto;
+package uz.azamatkuanov.httpserver.http;
 
 import java.util.HashMap;
 import java.util.Map;
