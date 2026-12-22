@@ -12,7 +12,9 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -23,6 +25,7 @@ public class HttpServer {
     private final BufferPool bufferPool;
     private final Router router;
     private final ConnectionTimeoutManager timeoutManager = new ConnectionTimeoutManager(10_000);
+    private final Map<SelectionKey, RequestBuffer> requestBuffers = new ConcurrentHashMap<>();
 
     public HttpServer(int port) {
         this.port = port;
@@ -99,11 +102,18 @@ public class HttpServer {
             if (bytesRead > 0) {
                 timeoutManager.touch(key);
                 buffer.flip();
-                String rawRequest = StandardCharsets.UTF_8.decode(buffer).toString();
 
-                key.interestOps(0);
+                byte[] chunk = new byte[buffer.remaining()];
+                buffer.get(chunk);
 
-                workerPool.submit(() -> processRequestInWorker(key, selector, rawRequest));
+                RequestBuffer reqBuffer = requestBuffers.computeIfAbsent(key, k -> new RequestBuffer());
+                reqBuffer.append(chunk, chunk.length);
+
+                if (reqBuffer.isComplete()) {
+                    String rawRequest = reqBuffer.consumeRequest();
+                    key.interestOps(0);
+                    workerPool.submit(() -> processRequestInWorker(key, selector, rawRequest));
+                }
             }
         } finally {
             bufferPool.release(buffer);
@@ -158,6 +168,7 @@ public class HttpServer {
 
     private void closeChannel(SelectionKey key) {
         timeoutManager.remove(key);
+        requestBuffers.remove(key);
         try {
             key.cancel();
             key.channel().close();
