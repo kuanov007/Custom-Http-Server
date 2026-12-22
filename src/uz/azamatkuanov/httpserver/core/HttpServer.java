@@ -22,6 +22,7 @@ public class HttpServer {
     private final ExecutorService workerPool;
     private final BufferPool bufferPool;
     private final Router router;
+    private final ConnectionTimeoutManager timeoutManager = new ConnectionTimeoutManager(10_000);
 
     public HttpServer(int port) {
         this.port = port;
@@ -42,7 +43,7 @@ public class HttpServer {
             System.out.println("HTTP Server ishga tushdi: http://localhost:" + port);
 
             while (true) {
-                selector.select();
+                selector.select(1000);
 
                 Set<SelectionKey> selectedKeys = selector.selectedKeys();
                 Iterator<SelectionKey> iterator = selectedKeys.iterator();
@@ -66,6 +67,7 @@ public class HttpServer {
                         closeChannel(key);
                     }
                 }
+                timeoutManager.cleanupExpiredConnections();
             }
         } catch (IOException e) {
             System.err.println("Could not bind to port: " + port);
@@ -77,7 +79,9 @@ public class HttpServer {
         SocketChannel clientChannel = serverChannel.accept();
         clientChannel.configureBlocking(false);
 
-        clientChannel.register(selector, SelectionKey.OP_READ);
+        SelectionKey clientKey = clientChannel.register(selector, SelectionKey.OP_READ);
+        timeoutManager.touch(clientKey);
+
         System.out.println("Yangi ulanish qabul qilindi: " + clientChannel.getRemoteAddress());
     }
 
@@ -93,6 +97,7 @@ public class HttpServer {
             }
 
             if (bytesRead > 0) {
+                timeoutManager.touch(key);
                 buffer.flip();
                 String rawRequest = StandardCharsets.UTF_8.decode(buffer).toString();
 
@@ -109,6 +114,7 @@ public class HttpServer {
         SocketChannel clientChannel = (SocketChannel) key.channel();
         PendingResponse pending = (PendingResponse) key.attachment();
         ByteBuffer responseBuffer = pending.buffer();
+        timeoutManager.touch(key);
 
         clientChannel.write(responseBuffer);
 
@@ -151,6 +157,7 @@ public class HttpServer {
     }
 
     private void closeChannel(SelectionKey key) {
+        timeoutManager.remove(key);
         try {
             key.cancel();
             key.channel().close();
