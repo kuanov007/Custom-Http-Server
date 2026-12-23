@@ -7,6 +7,8 @@ import java.nio.ByteBuffer;
 
 public class Router {
 
+    private final StaticFileHandler staticFileHandler = new StaticFileHandler("public");
+
     public ByteBuffer route(HttpRequest request, boolean keepAlive) {
         String method = request.method();
         String path = request.path();
@@ -17,6 +19,13 @@ public class Router {
 
         if ("HEAD".equals(method)) {
             return HttpResponse.buildHeadOk(keepAlive);
+        }
+
+        if ("GET".equals(request.method())) {
+            ByteBuffer staticResponse = staticFileHandler.serve(request.path(), keepAlive);
+            if (staticResponse != null) {
+                return staticResponse;
+            }
         }
 
         String body = method + " " + path + " ishlayapti! (Keep-Alive: " + keepAlive + ")";

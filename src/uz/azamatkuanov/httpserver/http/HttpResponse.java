@@ -26,4 +26,20 @@ public class HttpResponse {
                 "\r\n";
         return ByteBuffer.wrap(response.getBytes(StandardCharsets.UTF_8));
     }
+    public static ByteBuffer buildBytes(int statusCode, String statusText, String contentType,
+                                        byte[] bodyBytes, boolean keepAlive) {
+        String connectionValue = keepAlive ? "keep-alive" : "close";
+        String headers = "HTTP/1.1 " + statusCode + " " + statusText + "\r\n" +
+                "Content-Type: " + contentType + "\r\n" +
+                "Content-Length: " + bodyBytes.length + "\r\n" +
+                "Connection: " + connectionValue + "\r\n" +
+                "\r\n";
+
+        byte[] headerBytes = headers.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer buffer = ByteBuffer.allocate(headerBytes.length + bodyBytes.length);
+        buffer.put(headerBytes);
+        buffer.put(bodyBytes);
+        buffer.flip();
+        return buffer;
+    }
 }

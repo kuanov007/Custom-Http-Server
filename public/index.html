@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom Java HTTP/1.1 Server</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background-color: #0a192f;
+            color: #ccd6f6;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }
+        .card {
+            max-width: 640px;
+            width: 100%;
+            background-color: #112240;
+            border: 1px solid #233554;
+            border-radius: 12px;
+            padding: 36px;
+            box-shadow: 0 10px 30px -15px rgba(2, 12, 27, 0.7);
+        }
+        .status {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.85rem;
+            color: #64ffda;
+            font-family: monospace;
+            margin-bottom: 16px;
+        }
+        .dot {
+            width: 8px;
+            height: 8px;
+            background-color: #64ffda;
+            border-radius: 50%;
+            box-shadow: 0 0 8px #64ffda;
+        }
+        h1 {
+            font-size: 1.9rem;
+            color: #e6f1ff;
+            margin-bottom: 12px;
+        }
+        p {
+            color: #8892b0;
+            line-height: 1.6;
+            margin-bottom: 24px;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 24px;
+        }
+        .badge {
+            background-color: #0a192f;
+            border: 1px solid #233554;
+            border-radius: 6px;
+            padding: 10px 14px;
+            font-size: 0.85rem;
+            font-family: monospace;
+            color: #64ffda;
+        }
+        .footer {
+            border-top: 1px solid #233554;
+            padding-top: 16px;
+            font-size: 0.85rem;
+            color: #8892b0;
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        code {
+            color: #e6f1ff;
+            background-color: #233554;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+<body>
+<div class="card">
+    <div class="status">
+        <span class="dot"></span>
+        SERVER ONLINE &bull; HTTP/1.1
+    </div>
+    <h1>Custom Java NIO Server</h1>
+    <p>
+        Bu sahifa hech qanday tashqi framework (Spring/Netty) ishlatmasdan,
+        sof Java 21 NIO da yozilgan server orqali <code>public/index.html</code> dan uzatildi.
+    </p>
+
+    <div class="grid">
+        <div class="badge">&#9889; NIO Selector Loop</div>
+        <div class="badge">&#129525; Virtual Threads</div>
+        <div class="badge">&#128260; Keep-Alive</div>
+        <div class="badge">&#128230; Direct BufferPool</div>
+        <div class="badge">&#9201; Timeout Manager</div>
+        <div class="badge">&#128274; Path Traversal Safe</div>
+    </div>
+
+    <div class="footer">
+        <span>Muallif: <strong>Azamat Kuanov</strong></span>
+        <span>Port: <code>8080</code></span>
+    </div>
+</div>
+</body>
+</html>
