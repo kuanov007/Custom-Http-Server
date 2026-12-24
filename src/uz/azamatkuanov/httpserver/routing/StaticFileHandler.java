@@ -1,5 +1,7 @@
 package uz.azamatkuanov.httpserver.routing;
 
+import uz.azamatkuanov.httpserver.http.GzipCompressor;
+import uz.azamatkuanov.httpserver.http.HttpRequest;
 import uz.azamatkuanov.httpserver.http.HttpResponse;
 
 import java.io.IOException;
@@ -31,7 +33,8 @@ public class StaticFileHandler {
         this.publicDir = Path.of(publicDirPath).toAbsolutePath().normalize();
     }
 
-    public ByteBuffer serve(String requestPath, boolean keepAlive) {
+    public ByteBuffer serve(HttpRequest request, boolean keepAlive) {
+        String requestPath = request.path();
         String targetPath = "/".equals(requestPath) ? "/index.html" : requestPath;
 
         String relativePath = targetPath.startsWith("/") ? targetPath.substring(1) : targetPath;
@@ -39,7 +42,7 @@ public class StaticFileHandler {
 
         if (!resolvedPath.startsWith(publicDir)) {
             byte[] msg = "403 Forbidden".getBytes(StandardCharsets.UTF_8);
-            return HttpResponse.buildBytes(403, "Forbidden", "text/plain; charset=UTF-8", msg, keepAlive);
+            return HttpResponse.buildBytes(403, "Forbidden", "text/plain; charset=UTF-8", msg, keepAlive, false );
         }
 
         if (!Files.exists(resolvedPath) || Files.isDirectory(resolvedPath)) {
@@ -49,10 +52,19 @@ public class StaticFileHandler {
         try {
             byte[] fileBytes = Files.readAllBytes(resolvedPath);
             String contentType = getMimeType(resolvedPath.getFileName().toString());
-            return HttpResponse.buildBytes(200, "OK", contentType, fileBytes, keepAlive);
+            boolean gzip = false;
+
+            if (GzipCompressor.shouldCompress(request, contentType, fileBytes.length)) {
+                int originalSize = fileBytes.length;
+                fileBytes = GzipCompressor.compress(fileBytes);
+                gzip = true;
+                System.out.println("[GZIP] " + targetPath + ": " + originalSize + " -> " + fileBytes.length + " bayt");
+            }
+
+            return HttpResponse.buildBytes(200, "OK", contentType, fileBytes, keepAlive, gzip);
         } catch (IOException e) {
             byte[] msg = "500 Internal Server Error".getBytes(StandardCharsets.UTF_8);
-            return HttpResponse.buildBytes(500, "Internal Server Error", "text/plain; charset=UTF-8", msg, keepAlive);
+            return HttpResponse.buildBytes(500, "Internal Server Error", "text/plain; charset=UTF-8", msg, keepAlive, false);
         }
     }
 

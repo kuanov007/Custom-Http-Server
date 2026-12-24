@@ -22,7 +22,7 @@ public class Router {
         }
 
         if ("GET".equals(request.method())) {
-            ByteBuffer staticResponse = staticFileHandler.serve(request.path(), keepAlive);
+            ByteBuffer staticResponse = staticFileHandler.serve(request, keepAlive);
             if (staticResponse != null) {
                 return staticResponse;
             }
