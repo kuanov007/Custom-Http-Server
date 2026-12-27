@@ -7,7 +7,15 @@ import java.nio.ByteBuffer;
 
 public class Router {
 
-    private final StaticFileHandler staticFileHandler = new StaticFileHandler("public");
+    private StaticFileHandler staticFileHandler;
+
+    public Router() {
+        staticFileHandler = new StaticFileHandler("public");
+    }
+
+    public Router(String publicDir) {
+        staticFileHandler = new StaticFileHandler(publicDir);
+    }
 
     public ByteBuffer route(HttpRequest request, boolean keepAlive) {
         String method = request.method();

@@ -26,18 +26,20 @@ public class HttpServer {
     private final ExecutorService workerPool;
     private final BufferPool bufferPool;
     private final Router router;
-    private final ConnectionTimeoutManager timeoutManager = new ConnectionTimeoutManager(10_000);
+    private ConnectionTimeoutManager timeoutManager = new ConnectionTimeoutManager(10_000);
     private final Map<SelectionKey, RequestBuffer> requestBuffers = new ConcurrentHashMap<>();
-    private final RateLimiter rateLimiter = new RateLimiter(5, 10_000);
+    private RateLimiter rateLimiter = new RateLimiter(5, 10_000);
     private volatile boolean running = true;
     private Selector selector;
     private ServerSocketChannel serverChannel;
 
-    public HttpServer(int port) {
-        this.port = port;
+    public HttpServer(ServerConfig config) {
+        this.port = config.getPort();
+        this.bufferPool = new BufferPool(config.getBufferPoolSize(), config.getBufferSizeBytes());
         this.workerPool = Executors.newVirtualThreadPerTaskExecutor();
-        this.bufferPool = new BufferPool(100, 4096);
-        this.router = new Router();
+        this.timeoutManager = new ConnectionTimeoutManager(config.getIdleTimeoutMs());
+        this.rateLimiter = new RateLimiter(config.getRateLimitMaxRequests(), config.getRateLimitWindowMs());
+        this.router = new Router(config.getPublicDir());
     }
 
     public void start() {
