@@ -1,6 +1,7 @@
 package uz.azamatkuanov.httpserver.core;
 
 import uz.azamatkuanov.httpserver.http.HttpRequest;
+import uz.azamatkuanov.httpserver.http.HttpResponse;
 import uz.azamatkuanov.httpserver.routing.Router;
 
 import java.io.IOException;
@@ -26,6 +27,7 @@ public class HttpServer {
     private final Router router;
     private final ConnectionTimeoutManager timeoutManager = new ConnectionTimeoutManager(10_000);
     private final Map<SelectionKey, RequestBuffer> requestBuffers = new ConcurrentHashMap<>();
+    private final RateLimiter rateLimiter = new RateLimiter(5, 10_000);
 
     public HttpServer(int port) {
         this.port = port;
@@ -150,6 +152,29 @@ public class HttpServer {
                 System.out.println("[Thread-" + Thread.currentThread().threadId() +
                         " | Keep-Alive: " + keepAlive + " | Pool bo'sh buferlar: " + bufferPool.availableCount() +
                         "] Request: " + request.method() + " " + request.path());
+            }
+
+            SocketChannel clientChannel = (SocketChannel) key.channel();
+            String clientIp = "unknown";
+            try {
+                InetSocketAddress remoteAddress = (InetSocketAddress) clientChannel.getRemoteAddress();
+                if (remoteAddress != null) {
+                    clientIp = remoteAddress.getAddress().getHostAddress();
+                }
+            } catch (IOException ignored) {
+            }
+
+            if (!rateLimiter.isAllowed(clientIp)) {
+                byte[] body = "429 Too Many Requests. Iltimos, biroz kuting.\n".getBytes(StandardCharsets.UTF_8);
+                ByteBuffer responseBuffer = HttpResponse.buildBytes(
+                        429, "Too Many Requests", "text/plain; charset=UTF-8", body, keepAlive, false
+                );
+                key.attach(new PendingResponse(responseBuffer, keepAlive));
+                if (key.isValid()) {
+                    key.interestOps(SelectionKey.OP_WRITE);
+                    selector.wakeup();
+                }
+                return;
             }
 
             ByteBuffer responseBuffer = router.route(request, keepAlive);
