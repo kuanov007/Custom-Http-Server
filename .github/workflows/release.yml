@@ -1,0 +1,48 @@
+name: Build Installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Compile and build JAR
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out, build
+          $files = Get-ChildItem -Path src -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+          javac -d out $files
+          jar cfe build/CustomHttpServer.jar uz.azamatkuanov.httpserver.ui.ServerGui -C out .
+
+      - name: Build Windows EXE with jpackage
+        shell: pwsh
+        run: |
+          jpackage `
+            --input build `
+            --name CustomHttpServer `
+            --main-jar CustomHttpServer.jar `
+            --main-class uz.azamatkuanov.httpserver.ui.ServerGui `
+            --type exe `
+            --app-version 1.0.0 `
+            --vendor "Azamat Kuanov" `
+            --win-dir-chooser `
+            --win-shortcut
+
+      - name: Upload Windows EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: CustomHttpServer-Windows
+          path: '*.exe'
