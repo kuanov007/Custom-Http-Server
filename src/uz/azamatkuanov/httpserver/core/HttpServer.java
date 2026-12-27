@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public class HttpServer {
 
@@ -28,6 +29,9 @@ public class HttpServer {
     private final ConnectionTimeoutManager timeoutManager = new ConnectionTimeoutManager(10_000);
     private final Map<SelectionKey, RequestBuffer> requestBuffers = new ConcurrentHashMap<>();
     private final RateLimiter rateLimiter = new RateLimiter(5, 10_000);
+    private volatile boolean running = true;
+    private Selector selector;
+    private ServerSocketChannel serverChannel;
 
     public HttpServer(int port) {
         this.port = port;
@@ -38,17 +42,23 @@ public class HttpServer {
 
     public void start() {
         try {
-            Selector selector = Selector.open();
-
-            ServerSocketChannel serverChannel = ServerSocketChannel.open();
+            selector = Selector.open();
+            serverChannel = ServerSocketChannel.open();
             serverChannel.bind(new InetSocketAddress(port));
             serverChannel.configureBlocking(false);
             serverChannel.register(selector, SelectionKey.OP_ACCEPT);
 
+            Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown, "shutdown-hook"));
+
             System.out.println("HTTP Server ishga tushdi: http://localhost:" + port);
 
-            while (true) {
+
+            while (running && selector.isOpen()) {
                 selector.select(1000);
+
+                if(!running) {
+                    break;
+                }
 
                 Set<SelectionKey> selectedKeys = selector.selectedKeys();
                 Iterator<SelectionKey> iterator = selectedKeys.iterator();
@@ -199,5 +209,48 @@ public class HttpServer {
             key.channel().close();
         } catch (IOException ignored) {
         }
+    }
+
+    public void shutdown() {
+        if (!running) {
+            return;
+        }
+        System.out.println("\n[SHUTDOWN] Server to'xtatilmoqda, faol so'rovlar yakunlanishi kutilmoqda...");
+        running = false;
+
+        try {
+            if (selector != null && selector.isOpen()) {
+                selector.wakeup();
+            }
+            if (serverChannel != null && serverChannel.isOpen()) {
+                serverChannel.close();
+            }
+        } catch (IOException e) {
+            System.err.println("[SHUTDOWN] ServerSocketChannel yopishda xato: " + e.getMessage());
+        }
+
+        workerPool.shutdown();
+        try {
+            if (!workerPool.awaitTermination(5, TimeUnit.SECONDS)) {
+                System.out.println("[SHUTDOWN] Vaqt tugadi, qolgan tasklar majburiy to'xtatilmoqda...");
+                workerPool.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            workerPool.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+
+        try {
+            if (selector != null && selector.isOpen()) {
+                for (SelectionKey key : selector.keys()) {
+                    key.channel().close();
+                }
+                selector.close();
+            }
+        } catch (IOException e) {
+            System.err.println("[SHUTDOWN] Selector yopishda xato: " + e.getMessage());
+        }
+
+        System.out.println("[SHUTDOWN] Server to'liq va xavfsiz to'xtatildi.");
     }
 }
